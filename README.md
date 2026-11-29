@@ -3,8 +3,21 @@
 ## 领域
 
 - **所属领域**：其它垂类行业
-- **子方向**：矿业资源化验交割
+- **子方向**：扣湿吨账交割
 - **产品名**：矿样化验封批台
+- **案号**：oreassay-05
+- **主链路**：化验台资源锁互斥占用
+
+## 主链路（oreassay-05）
+
+同一化验台同时只允一会话正式占台，两班化验员不得双占同台、跑次不得串线。
+
+- **甲路径（整笔拒写）**：第二路占台整笔拒写，正式占台册零增并回滚；败方只留争用痕。
+- **乙路径（影子升正）**：争用意图只落影子占台草案，正式占台区零改，待锁胜后原子升正。
+- 并发争用占位键：`化验台占锁`；互斥败阵只记争用痕，正式册不写占台。
+- 台位锁与跑次须联查影子对账互斥痕；交班附锁事件列表。
+
+本卷只核台位锁与跑次占线，邻线叙事不入本卷。
 
 ## 业务骨架（一句话）
 
@@ -68,7 +81,26 @@ docker compose up -d --build
 
 ## 主表
 
-mines, ore_lots, sample_seals, assay_runs, grade_certs, moisture_cuts, settle_tonnes, reject_reasays, ship_releases, lab_benches, audit_logs, lock_events, change_history
+mines, ore_lots, sample_seals, assay_runs, grade_certs, moisture_cuts, settle_tonnes, reject_reasays, ship_releases, lab_benches, bench_occupancy_intents, audit_logs, lock_events, change_history
+
+## 台位占锁接口
+
+| 方法 | 路径 | 口径 |
+|------|------|------|
+| GET | `/api/labs/{id}/occupation` | 正式占台区 / 影子草案 / 争用痕三栏 |
+| POST | `/api/labs/{id}/acquire` | 正式占台；第二路 409 整笔拒写 |
+| POST | `/api/labs/{id}/acquire-intent` | 争用意图只落影子草案（202） |
+| POST | `/api/labs/{id}/promote` | 锁胜后影子草案原子升正 |
+| POST | `/api/labs/{id}/release` | 交班释放并附锁事件列表 |
+| GET | `/api/audit/bench-reconcile` | 台位锁与跑次联查 |
+
+## 复现夹具（三红灯）
+
+- `tests/feat_lab_acquire_write.py` 双路都写 acquired 正式占台
+- `tests/feat_lab_acquire_mirage.py` 总览把双占当齐套可用假绿
+- `tests/feat_lab_acquire_race.py` 双路对打「化验台占锁」无锁双成（`race_lab_bench_acquire`）
+
+三灯齐红后方可救绿；`python -m pytest` 默认采集 `test_*.py` 与 `feat_*.py`。
 
 ## 空桩（501）
 

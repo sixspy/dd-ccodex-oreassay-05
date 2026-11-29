@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict, rows_to_list, record_change
+from locks import _holder, bench_resource_key
 
 router = APIRouter(prefix="/api/assays", tags=["assays"])
 
@@ -52,6 +53,35 @@ def get_assay(assay_id: int, user=Depends(current_user)):
         return row_to_dict(row)
 
 
+@router.get("/{assay_id}/bench-trace")
+def assay_bench_trace(assay_id: int, user=Depends(current_user)):
+    """跑次与台位锁联查：跑次是否落在本人正式占台的台位上。"""
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM assay_runs WHERE id=?", (assay_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "化验单不存在")
+        bench = conn.execute("SELECT * FROM lab_benches WHERE id=?", (row["bench_id"],)).fetchone()
+        key = bench_resource_key(bench["code"]) if bench else None
+        holder = _holder(conn, key) if key else None
+        other_running = 0
+        if bench:
+            other_running = conn.execute(
+                "SELECT COUNT(*) c FROM assay_runs WHERE bench_id=? AND status='running' AND id<>?",
+                (bench["id"], assay_id),
+            ).fetchone()["c"]
+        return {
+            "assay_id": assay_id,
+            "assay_code": row["code"],
+            "bench_code": bench["code"] if bench else None,
+            "resource_key": key,
+            "formal_holder": holder,
+            "operator": row["operator"],
+            "occupancy_ok": holder == row["operator"],
+            "other_running": other_running,
+            "exclusive_ok": other_running == 0,
+        }
+
+
 @router.post("")
 def start_assay(body: AssayBody, user=Depends(require_roles("assayer", "admin"))):
     with connect() as conn:
@@ -63,6 +93,19 @@ def start_assay(body: AssayBody, user=Depends(require_roles("assayer", "admin"))
             raise HTTPException(404, "化验台不存在")
         if conn.execute("SELECT id FROM assay_runs WHERE code=?", (body.code,)).fetchone():
             raise HTTPException(409, "化验编号重复")
+        # 台位锁与跑次独占：同台已有他人在检跑次则拒开新跑次。
+        key = bench_resource_key(bench["code"])
+        holder = _holder(conn, key)
+        running = conn.execute(
+            "SELECT code, operator FROM assay_runs WHERE bench_id=? AND status='running' LIMIT 1",
+            (body.bench_id,),
+        ).fetchone()
+        if running and running["operator"] != user["username"]:
+            raise HTTPException(
+                409, f"化验台 {bench['code']} 跑次独占：{running['code']} 在检"
+            )
+        if holder and holder != user["username"]:
+            raise HTTPException(409, f"化验台 {bench['code']} 已被 {holder} 正式占台")
         cur = conn.execute(
             "INSERT INTO assay_runs(code,sample_id,bench_id,status,started_at,operator,note) "
             "VALUES(?,?,?,?,?,?,?)",

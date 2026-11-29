@@ -1,11 +1,18 @@
 window.OASamples = {
   props: ["refreshKey"],
-  data() { return { rows: [], err: "", loading: false, filter: "" }; },
+  data() { return { rows: [], benches: [], err: "", loading: false, filter: "" }; },
   computed: {
     filtered() {
       const q = this.filter.trim().toLowerCase();
       if (!q) return this.rows;
       return this.rows.filter((r) => JSON.stringify(r).toLowerCase().includes(q));
+    },
+    benchMap() {
+      const alias = { "A台": "BENCH-A", "B台": "BENCH-B", "C台": "BENCH-C", "金台": "BENCH-AU" };
+      const m = {};
+      this.benches.forEach((b) => { m[b.code] = b; m[b.name] = b; });
+      Object.keys(alias).forEach((k) => { m[k] = m[alias[k]] || null; });
+      return m;
     }
   },
   watch: { refreshKey() { this.load(); } },
@@ -13,15 +20,27 @@ window.OASamples = {
   methods: {
     async load() {
       this.loading = true;
-      try { this.rows = await OAApi.samples(); this.err = ""; }
+      try {
+        const [rows, benches] = await Promise.all([OAApi.samples(), OAApi.labs()]);
+        this.rows = rows; this.benches = benches; this.err = "";
+      }
       catch (e) { this.err = e.message; }
       finally { this.loading = false; }
     },
+    benchOccupant(row) {
+      const b = this.benchMap[(row.bench_label || "").trim()];
+      return b ? (b.occupant || "空闲") : "—";
+    },
+    benchBusy(row) {
+      const b = this.benchMap[(row.bench_label || "").trim()];
+      return !!(b && b.occupant);
+    },
     rowClass(row) {
       const s = row.status;
-      if (s === "sealed" || s === "locked" || s === "posted" || s === "released") return "row-ok";
-      if (s === "draft" || s === "open" || s === "running") return "row-warn";
       if (s === "rejected" || s === "voided") return "row-bad";
+      if (this.benchBusy(row)) return "row-warn";
+      if (s === "sealed") return "row-ok";
+      if (s === "draft") return "row-warn";
       return "";
     }
   },
@@ -35,10 +54,12 @@ window.OASamples = {
     <p class="hint" v-if="loading">加载中…</p>
     <div class="table-wrap" v-else>
       <table class="data-table">
-        <thead><tr><th>code</th><th>lot_code</th><th>status</th><th>weight_kg</th><th>sealed_at</th></tr></thead>
+        <thead><tr><th>code</th><th>lot_code</th><th>status</th><th>weight_kg</th><th>bench_label</th><th>台位占锁</th></tr></thead>
         <tbody>
           <tr v-for="row in filtered" :key="row.id" :class="rowClass(row)">
-            <td>{{ row.code }}</td><td>{{ row.lot_code }}</td><td>{{ row.status }}</td><td>{{ row.weight_kg }}</td><td>{{ row.sealed_at }}</td>
+            <td>{{ row.code }}</td><td>{{ row.lot_code }}</td><td>{{ row.status }}</td><td>{{ row.weight_kg }}</td>
+            <td>{{ row.bench_label }}</td>
+            <td><span class="badge" v-if="benchBusy(row)">{{ benchOccupant(row) }}</span><span class="muted" v-else>{{ benchOccupant(row) }}</span></td>
           </tr>
         </tbody>
       </table>
@@ -48,6 +69,7 @@ window.OASamples = {
     <section class="panel help">
       <h3>业务提示</h3>
       <p>矿批取样后须先封样冻结，才能出具正式品位证并回写交割吨位。</p>
+      <p>封样台位须先正式占台；同台被他人占用时该行标黄，跑次不得串台。</p>
       <p>扣湿锁定后方可交割；交割回写后方可发运放行。</p>
     </section>
   </div>`

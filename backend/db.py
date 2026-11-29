@@ -165,6 +165,16 @@ CREATE TABLE IF NOT EXISTS lock_events(
   reason TEXT NOT NULL DEFAULT '',
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bench_occupancy_intents(
+  id INTEGER PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  bench_id INTEGER NOT NULL REFERENCES lab_benches(id),
+  holder TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  promoted_at REAL
+);
 CREATE TABLE IF NOT EXISTS change_history(
   id INTEGER PRIMARY KEY,
   entity_type TEXT NOT NULL,
